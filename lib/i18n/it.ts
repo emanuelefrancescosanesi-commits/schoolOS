@@ -396,6 +396,10 @@ export const it = {
         noscope: "Non hai concesso nessun permesso: spunta Gmail e/o Calendar nella schermata di Google.",
         off: "Il collegamento a Google non è ancora attivo.",
         error: "Qualcosa non ha funzionato. Riprova a collegare Google.",
+        state: "Collegamento scaduto o aperto da un'altra finestra: riprova dal pulsante Collega Google, senza cambiare scheda.",
+        token: "Google ha rifiutato il codice: controlla ID client e segreto su Vercel e l'indirizzo di ritorno su Google Cloud.",
+        norefresh: "Google non ha dato il permesso duraturo: revoca SchoolOS su myaccount.google.com/permissions e riprova.",
+        db: "Non riesco a salvare il collegamento: manca la migrazione Supabase del collegamento Google.",
       } as Record<string, string>,
     },
     mail: {

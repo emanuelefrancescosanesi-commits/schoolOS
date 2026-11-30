@@ -28,14 +28,19 @@ export async function GET(request: NextRequest) {
   const state = sp.get("state");
   const cookie = request.cookies.get("g_state")?.value;
   const code = sp.get("code");
-  if (!state || !cookie || !code || !same(state, cookie)) return back("error");
+  if (!state || !cookie || !code || !same(state, cookie)) return back("state");
 
   try {
-    const t = await exchangeCode(cfg, code, `${origin}/api/google/callback`);
+    let t: Awaited<ReturnType<typeof exchangeCode>>;
+    try {
+      t = await exchangeCode(cfg, code, `${origin}/api/google/callback`);
+    } catch {
+      return back("token");
+    }
     const wanted = hasScope(t.scope, "calendar") || hasScope(t.scope, "gmail");
     if (!wanted) return back("noscope");
     // Senza refresh token non si può restare collegati (succede se Google l'ha già dato e `prompt` è stato saltato).
-    if (!t.refreshToken) return back("error");
+    if (!t.refreshToken) return back("norefresh");
 
     const supabase = await createClient();
     const { error } = await supabase.from("google_connections").upsert(
@@ -48,7 +53,7 @@ export async function GET(request: NextRequest) {
       },
       { onConflict: "user_id" },
     );
-    if (error) return back("error");
+    if (error) return back("db");
     // Prima sincronizzazione subito: se fallisce, lo stato si vede in Integrazioni.
     await syncGoogle(supabase, user.id, profile.time_zone, dateKeyInTimeZone(new Date(), profile.time_zone));
     return back("ok");
