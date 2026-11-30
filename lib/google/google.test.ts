@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mapGoogleEvents } from "./calendar";
+import { listCalendarEvents, mapGoogleEvents, pickCalendars } from "./calendar";
 import { googleConfig } from "./config";
 import { decryptToken, encryptToken } from "./crypto";
 import { senderName } from "./gmail";
@@ -106,5 +106,44 @@ describe("mapGoogleEvents", () => {
     expect(evs.map((e) => e.date)).toEqual(["2026-12-10", "2026-12-11", "2026-12-12"]);
     expect(evs[0].title).toBe("Evento");
     expect(evs[0].time).toBeUndefined();
+  });
+});
+
+describe("pickCalendars", () => {
+  const all = [
+    { id: "me", name: "Principale", primary: true, selected: true },
+    { id: "verifiche", name: "Verifiche", primary: false, selected: true },
+    { id: "feste", name: "Feste", primary: false, selected: false },
+  ];
+  it("senza scelta: il principale e quelli spuntati in Google", () => {
+    expect(pickCalendars(all, null).map((c) => c.id)).toEqual(["me", "verifiche"]);
+  });
+  it("con scelta: solo quelli scelti, anche nessuno", () => {
+    expect(pickCalendars(all, ["feste"]).map((c) => c.id)).toEqual(["feste"]);
+    expect(pickCalendars(all, [])).toEqual([]);
+  });
+});
+
+describe("importazione da più calendari", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const opts = { from: "2026-12-01", to: "2026-12-31", timeZone: "Europe/Rome" } as const;
+  const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200 });
+
+  it("prefissa gli id dei calendari non principali, non quello principale", async () => {
+    const ev = { id: "e1", summary: "Verifica", start: { date: "2026-12-03" }, end: { date: "2026-12-04" } };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) =>
+        String(url).includes("calendarList")
+          ? ok({ items: [{ id: "me", primary: true }, { id: "verifiche", selected: true }] })
+          : ok({ items: [ev] }),
+      ),
+    );
+    const out = await listCalendarEvents("t", opts);
+    expect(out.map((e) => e.externalId)).toEqual(["e1", expect.stringMatching(/^[0-9a-z]+~e1$/)]);
+  });
+  it("se un calendario non risponde fallisce tutto (così non si cancella nulla)", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (String(url).includes("calendarList") ? ok({ items: [{ id: "me", primary: true }] }) : new Response("{}", { status: 500 }))));
+    await expect(listCalendarEvents("t", opts)).rejects.toThrow();
   });
 });

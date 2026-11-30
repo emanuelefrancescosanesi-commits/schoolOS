@@ -44,14 +44,32 @@ export function mapGoogleEvents(items: GEvent[], timeZone: string, idPrefix = ""
 const authFetch = (url: string, token: string) =>
   fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(TIMEOUT), cache: "no-store" });
 
-/** Calendari che lo studente vede in Google Calendar (verifiche, compiti, ecc.), non solo quello principale. */
-async function listCalendarIds(token: string): Promise<{ id: string; primary: boolean }[]> {
+export interface GoogleCalendarInfo {
+  id: string;
+  name: string;
+  primary: boolean;
+  /** Spuntato nell'elenco di Google Calendar: è il default quando lo studente non ha scelto. */
+  selected: boolean;
+}
+
+/** Tutti i calendari che lo studente può leggere (verifiche, compiti, condivisi...), non solo il principale. */
+export async function listGoogleCalendars(token: string): Promise<GoogleCalendarInfo[]> {
   const res = await authFetch(`${BASE}/users/me/calendarList?minAccessRole=reader&maxResults=50`, token);
-  if (!res.ok) return [{ id: "primary", primary: true }];
-  const json = (await res.json()) as { items?: { id: string; primary?: boolean; selected?: boolean; hidden?: boolean; deleted?: boolean }[] };
-  const cals = (json.items ?? []).filter((c) => !c.deleted && !c.hidden && (c.selected || c.primary));
-  // shortcut: al massimo 12 calendari, i primi per ordine di Google; alzare se servono di più.
-  return cals.slice(0, MAX_CALENDARS).map((c) => ({ id: c.id, primary: !!c.primary }));
+  // Mai un elenco parziale: la sincronizzazione cancella gli eventi dei calendari che non vede.
+  if (!res.ok) throw new Error(res.status === 403 ? "Permesso Calendar non concesso." : "Google Calendar non risponde.");
+  const json = (await res.json()) as {
+    items?: { id: string; summary?: string; summaryOverride?: string; primary?: boolean; selected?: boolean; hidden?: boolean; deleted?: boolean }[];
+  };
+  // shortcut: al massimo 50 calendari (una pagina di Google); alzare con la paginazione se servono di più.
+  return (json.items ?? [])
+    .filter((c) => !c.deleted && !c.hidden)
+    .map((c) => ({ id: c.id, name: clean(c.summaryOverride || c.summary, 80) || "Calendario", primary: !!c.primary, selected: !!(c.selected || c.primary) }));
+}
+
+/** Quali calendari importare: la scelta dello studente, o (se non ha scelto) il principale e quelli spuntati. */
+export function pickCalendars(all: GoogleCalendarInfo[], ids: string[] | null | undefined): GoogleCalendarInfo[] {
+  const chosen = ids ? all.filter((c) => ids.includes(c.id)) : all.filter((c) => c.selected);
+  return chosen.slice(0, MAX_CALENDARS);
 }
 
 async function listOne(token: string, calId: string, opts: { from: DateKey; to: DateKey }): Promise<GEvent[]> {
@@ -82,17 +100,11 @@ const tag = (id: string) => {
   return `${h.toString(36)}~`;
 };
 
-export async function listCalendarEvents(token: string, opts: { from: DateKey; to: DateKey; timeZone: string }): Promise<ImportedEvent[]> {
+export async function listCalendarEvents(token: string, opts: { from: DateKey; to: DateKey; timeZone: string; calendarIds?: string[] | null }): Promise<ImportedEvent[]> {
   const out: ImportedEvent[] = [];
-  for (const c of await listCalendarIds(token)) {
+  for (const c of pickCalendars(await listGoogleCalendars(token), opts.calendarIds)) {
     // Il principale tiene gli id di prima (nessun duplicato); gli altri hanno un prefisso per calendario.
-    let items: GEvent[];
-    try {
-      items = await listOne(token, c.id, opts);
-    } catch (e) {
-      if (c.primary) throw e;
-      continue; // un calendario condiviso non leggibile non deve bloccare gli altri
-    }
+    const items = await listOne(token, c.id, opts);
     out.push(...mapGoogleEvents(items, opts.timeZone, c.primary ? "" : tag(c.id)));
   }
   return out;

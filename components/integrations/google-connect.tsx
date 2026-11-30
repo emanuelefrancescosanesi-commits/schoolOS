@@ -2,7 +2,7 @@
 
 import { Trash2Icon } from "lucide-react";
 import { useState, useTransition } from "react";
-import { disconnectGoogle, syncGoogleNow } from "@/app/(app)/integrations/actions";
+import { disconnectGoogle, getGoogleCalendars, saveGoogleCalendars, syncGoogleNow, type CalendarChoice } from "@/app/(app)/integrations/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { FormMessage } from "@/components/ui/label";
@@ -24,6 +24,23 @@ export function GoogleConnect({ status, flash }: { status: GoogleStatus; flash?:
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState<"sync" | "off" | null>(null);
   const [pending, start] = useTransition();
+  const [cals, setCals] = useState<CalendarChoice[] | null>(null);
+
+  const openCals = () =>
+    start(async () => {
+      setMsg(null);
+      const res = await getGoogleCalendars();
+      if (!res.ok) return setMsg({ tone: "error", text: res.error });
+      setCals(res.calendars);
+    });
+  const saveCals = () =>
+    start(async () => {
+      if (!cals) return;
+      const res = await saveGoogleCalendars(cals.filter((c) => c.checked).map((c) => c.id));
+      if (!res.ok) return setMsg({ tone: "error", text: res.error });
+      setCals(null);
+      setMsg({ tone: "notice", text: res.summary ?? "Salvato." });
+    });
 
   const run = (kind: "sync" | "off") =>
     start(async () => {
@@ -56,6 +73,11 @@ export function GoogleConnect({ status, flash }: { status: GoogleStatus; flash?:
               <Button variant="secondary" size="sm" disabled={pending} onClick={() => run("sync")}>
                 {busy === "sync" ? t.syncing : t.sync}
               </Button>
+              {status.calendar && (
+                <Button variant="secondary" size="sm" disabled={pending} onClick={openCals}>
+                  Scegli i calendari
+                </Button>
+              )}
               <a href="/api/google/connect" className={buttonVariants({ variant: "secondary", size: "sm" })}>
                 {t.reconnect}
               </a>
@@ -70,6 +92,34 @@ export function GoogleConnect({ status, flash }: { status: GoogleStatus; flash?:
               )}
             </div>
           </div>
+          {cals && (
+            <fieldset className="flex flex-col gap-2 rounded-control border border-border p-3">
+              <legend className="px-1 text-sm font-medium">Calendari da importare</legend>
+              {cals.length === 0 && <p className="text-muted">Nessun calendario trovato.</p>}
+              {cals.map((c) => (
+                <label key={c.id} className="flex min-h-11 items-center gap-3">
+                  <input
+                    type="checkbox"
+                    className="size-5 accent-[var(--color-accent)]"
+                    checked={c.checked}
+                    onChange={(e) => setCals(cals.map((x) => (x.id === c.id ? { ...x, checked: e.target.checked } : x)))}
+                  />
+                  <span className="min-w-0 break-words">
+                    {c.name}
+                    {c.primary && <span className="text-muted"> · principale</span>}
+                  </span>
+                </label>
+              ))}
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" disabled={pending} onClick={saveCals}>
+                  Salva e aggiorna
+                </Button>
+                <Button variant="ghost" size="sm" disabled={pending} onClick={() => setCals(null)}>
+                  Annulla
+                </Button>
+              </div>
+            </fieldset>
+          )}
         </>
       ) : (
         <div>

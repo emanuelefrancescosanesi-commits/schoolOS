@@ -186,6 +186,7 @@ export type GoogleConnectionRow = {
   connected_at: string;
   last_synced_at: string | null;
   last_error: string | null;
+  calendar_ids: string[] | null;
 };
 
 export type CalendarFeedRow = {

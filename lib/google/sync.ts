@@ -3,7 +3,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { diffImported, type SyncResult } from "@/lib/calendar/sync";
 import { addDays } from "@/lib/domain/dates";
 import type { Database } from "@/lib/supabase/database.types";
-import { listCalendarEvents } from "./calendar";
+import { listCalendarEvents, listGoogleCalendars, type GoogleCalendarInfo } from "./calendar";
 import { googleConfig } from "./config";
 import { decryptToken } from "./crypto";
 import { listRecentInbox } from "./gmail";
@@ -23,8 +23,8 @@ const CHUNK = 200;
 
 type Sb = SupabaseClient<Database>;
 
-async function syncEvents(sb: Sb, token: string, tz: string, today: string): Promise<SyncResult> {
-  const incoming = await listCalendarEvents(token, { from: addDays(today, FROM_DAYS), to: addDays(today, TO_DAYS), timeZone: tz });
+async function syncEvents(sb: Sb, token: string, tz: string, today: string, calendarIds: string[] | null): Promise<SyncResult> {
+  const incoming = await listCalendarEvents(token, { from: addDays(today, FROM_DAYS), to: addDays(today, TO_DAYS), timeZone: tz, calendarIds });
   const { data, error } = await sb
     .from("events")
     .select("id, google_event_id, title, kind, starts_on, starts_at, notes")
@@ -109,7 +109,7 @@ export async function syncGoogle(
   const errors: string[] = [];
   if (hasScope(scopes, "calendar")) {
     try {
-      result.events = await syncEvents(sb, access.accessToken, timeZone, today);
+      result.events = await syncEvents(sb, access.accessToken, timeZone, today, conn.calendar_ids ?? null);
     } catch (e) {
       errors.push(e instanceof Error ? e.message : "Calendar non riuscito.");
     }
@@ -123,4 +123,21 @@ export async function syncGoogle(
   }
   await record(errors[0] ?? null);
   return errors.length && result.events === null && result.messagesAdded === null ? { ok: false, error: errors[0] } : { ok: true, result };
+}
+
+/** Calendari Google dello studente con quelli attualmente importati (per la scelta in Integrazioni). */
+export async function listChoosableCalendars(sb: Sb, userId: string): Promise<{ ok: true; calendars: (GoogleCalendarInfo & { checked: boolean })[] } | { ok: false; error: string }> {
+  const cfg = googleConfig();
+  if (!cfg) return { ok: false, error: "Il collegamento a Google non è ancora attivo." };
+  const { data: conn } = await sb.from("google_connections").select("*").eq("user_id", userId).maybeSingle();
+  if (!conn) return { ok: false, error: "Google non è collegato." };
+  try {
+    const access = await refreshAccessToken(cfg, decryptToken(conn.refresh_token_enc, cfg.tokenKey));
+    if (!hasScope(access.scope || conn.scopes, "calendar")) return { ok: false, error: "Permesso Calendar non concesso: ricollega Google." };
+    const calendars = await listGoogleCalendars(access.accessToken);
+    const ids = conn.calendar_ids ?? null;
+    return { ok: true, calendars: calendars.map((c) => ({ ...c, checked: ids ? ids.includes(c.id) : c.selected })) };
+  } catch (e) {
+    return { ok: false, error: e instanceof GoogleAuthError || e instanceof Error ? e.message : "Non riusciamo a leggere i calendari." };
+  }
 }
