@@ -15,7 +15,7 @@ import { createClient } from "@/lib/supabase/server";
 
 export type FeedActionResult = { ok: true; summary?: string } | { ok: false; error: string };
 const DEMO: FeedActionResult = { ok: false, error: "demo" };
-const STALE_MS = 30 * 60 * 1000;
+const STALE_MS = 10 * 60 * 1000;
 
 const summary = (r: { added: number; updated: number; removed: number }) =>
   r.added + r.updated + r.removed === 0
@@ -112,7 +112,7 @@ export async function disconnectGoogle(): Promise<FeedActionResult> {
   return { ok: true };
 }
 
-/** Aggiorna i calendari e Google se non sincronizzati da più di 30 minuti (all'apertura di Calendario e Inbox). */
+/** Aggiorna i calendari e Google se non sincronizzati da più di 10 minuti (Dashboard, Calendario e Inbox). */
 export async function syncStaleFeeds(): Promise<{ changed: boolean }> {
   if (!isSupabaseConfigured()) return { changed: false };
   const { user, profile } = await requireOnboardedUser();

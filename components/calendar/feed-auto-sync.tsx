@@ -3,10 +3,20 @@
 import { useEffect } from "react";
 import { syncStaleFeeds } from "@/app/(app)/integrations/actions";
 
-/** All'apertura del Calendario aggiorna (in silenzio) i calendari collegati vecchi di oltre 30 minuti. */
+const EVERY_MS = 10 * 60 * 1000;
+
+/** Aggiorna (in silenzio) calendari e Google se vecchi: all'apertura, quando si torna sull'app e ogni 10 minuti. */
 export function FeedAutoSync() {
   useEffect(() => {
-    void syncStaleFeeds().catch(() => undefined);
+    const run = () => void syncStaleFeeds().catch(() => undefined);
+    const onVisible = () => document.visibilityState === "visible" && run();
+    run();
+    const id = setInterval(onVisible, EVERY_MS);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
   }, []);
   return null;
 }
