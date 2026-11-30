@@ -6,7 +6,7 @@ import { syncFeed } from "@/lib/calendar/sync";
 import { googleConfig } from "@/lib/google/config";
 import { decryptToken } from "@/lib/google/crypto";
 import { revokeToken } from "@/lib/google/oauth";
-import { syncGoogle } from "@/lib/google/sync";
+import { listChoosableCalendars, syncGoogle } from "@/lib/google/sync";
 import { normalizeFeedUrl } from "@/lib/calendar/feed-url";
 import { requireOnboardedUser } from "@/lib/data/session";
 import { dateKeyInTimeZone } from "@/lib/domain/dates";
@@ -85,6 +85,29 @@ export async function syncGoogleNow(): Promise<FeedActionResult> {
     messagesAdded !== null ? `Mail: ${messagesAdded} nuove.` : null,
   ].filter(Boolean);
   return { ok: true, summary: parts.join(" ") || "Già aggiornato." };
+}
+
+export type CalendarChoice = { id: string; name: string; primary: boolean; checked: boolean };
+
+export async function getGoogleCalendars(): Promise<{ ok: true; calendars: CalendarChoice[] } | { ok: false; error: string }> {
+  if (!isSupabaseConfigured()) return { ok: false, error: "demo" };
+  const { user } = await requireOnboardedUser();
+  const res = await listChoosableCalendars(await createClient(), user.id);
+  return res.ok ? { ok: true, calendars: res.calendars.map(({ id, name, primary, checked }) => ({ id, name, primary, checked })) } : res;
+}
+
+/** Salva quali calendari Google importare e aggiorna subito il Calendario (gli altri eventi importati spariscono). */
+export async function saveGoogleCalendars(ids: string[]): Promise<FeedActionResult> {
+  if (!isSupabaseConfigured()) return DEMO;
+  const parsed = z.array(z.string().min(1).max(300)).max(50).safeParse(ids);
+  if (!parsed.success) return { ok: false, error: "Scelta non valida." };
+  const { user, profile } = await requireOnboardedUser();
+  const supabase = await createClient();
+  const { error } = await supabase.from("google_connections").update({ calendar_ids: parsed.data }).eq("user_id", user.id);
+  if (error) return { ok: false, error: error.code === "PGRST204" || error.code === "42703" ? "Manca la migrazione Supabase della scelta calendari." : "Non siamo riusciti a salvare la scelta." };
+  const res = await syncGoogle(supabase, user.id, profile.time_zone, dateKeyInTimeZone(new Date(), profile.time_zone));
+  refresh();
+  return res.ok ? { ok: true, summary: res.result.events ? `Calendario: ${res.result.events.added} nuovi, ${res.result.events.removed} rimossi.` : "Salvato." } : { ok: false, error: res.error };
 }
 
 /** Scollega Google: revoca il permesso presso Google, elimina il collegamento e tutto ciò che ne è arrivato. */

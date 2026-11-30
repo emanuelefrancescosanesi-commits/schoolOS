@@ -218,7 +218,12 @@ export const it = {
     },
   },
   calendarPage: {
-    intro: "Verifiche, interrogazioni, eventi e compiti sul mese. Tocca un giorno per vedere cosa c'è.",
+    intro: "Verifiche, interrogazioni, eventi e compiti. Agenda: i prossimi giorni in elenco. Mese: tocca un giorno per vedere cosa c'è.",
+    view: "Vista del calendario",
+    views: { agenda: "Agenda", month: "Mese" },
+    upcoming: "Prossimi giorni",
+    todayLabel: "Oggi",
+    agendaEmpty: "Niente in programma nei prossimi giorni.",
     prev: "Mese precedente",
     next: "Mese successivo",
     today: "Oggi",
