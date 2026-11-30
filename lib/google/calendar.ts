@@ -1,7 +1,8 @@
 import { classifyTitle, type ImportedEvent } from "@/lib/calendar/ical";
 import { type DateKey, addDays, dateKeyInTimeZone, diffDays, timeInTimeZone } from "@/lib/domain/dates";
 
-const API = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
+const BASE = "https://www.googleapis.com/calendar/v3";
+const MAX_CALENDARS = 12;
 const TIMEOUT = 10_000;
 
 interface GEvent {
@@ -16,10 +17,11 @@ interface GEvent {
 const clean = (s: string | undefined, max: number) => (s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
 /** Converte gli eventi di Google (già espansi, una riga per ripetizione) nel formato dell'app. */
-export function mapGoogleEvents(items: GEvent[], timeZone: string): ImportedEvent[] {
+export function mapGoogleEvents(items: GEvent[], timeZone: string, idPrefix = ""): ImportedEvent[] {
   const out: ImportedEvent[] = [];
   for (const e of items) {
     if (e.status === "cancelled" || !e.start) continue;
+    const eid = `${idPrefix}${e.id}`;
     const title = clean(e.summary, 140) || "Evento";
     const notes = clean(e.description, 500) || undefined;
     const kind = classifyTitle(title);
@@ -28,18 +30,31 @@ export function mapGoogleEvents(items: GEvent[], timeZone: string): ImportedEven
       const last = e.end?.date ? addDays(e.end.date, -1) : e.start.date;
       const days = Math.min(Math.max(diffDays(e.start.date, last), 0), 13);
       for (let i = 0; i <= days; i++) {
-        out.push({ externalId: `${e.id}${i ? `#${i}` : ""}`.slice(0, 300), title, notes, kind, date: addDays(e.start.date, i) });
+        out.push({ externalId: `${eid}${i ? `#${i}` : ""}`.slice(0, 300), title, notes, kind, date: addDays(e.start.date, i) });
       }
     } else if (e.start.dateTime) {
       const at = new Date(e.start.dateTime);
       if (Number.isNaN(at.getTime())) continue;
-      out.push({ externalId: e.id.slice(0, 300), title, notes, kind, date: dateKeyInTimeZone(at, timeZone), time: timeInTimeZone(at, timeZone) });
+      out.push({ externalId: eid.slice(0, 300), title, notes, kind, date: dateKeyInTimeZone(at, timeZone), time: timeInTimeZone(at, timeZone) });
     }
   }
   return out;
 }
 
-export async function listCalendarEvents(token: string, opts: { from: DateKey; to: DateKey; timeZone: string }): Promise<ImportedEvent[]> {
+const authFetch = (url: string, token: string) =>
+  fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(TIMEOUT), cache: "no-store" });
+
+/** Calendari che lo studente vede in Google Calendar (verifiche, compiti, ecc.), non solo quello principale. */
+async function listCalendarIds(token: string): Promise<{ id: string; primary: boolean }[]> {
+  const res = await authFetch(`${BASE}/users/me/calendarList?minAccessRole=reader&maxResults=50`, token);
+  if (!res.ok) return [{ id: "primary", primary: true }];
+  const json = (await res.json()) as { items?: { id: string; primary?: boolean; selected?: boolean; hidden?: boolean; deleted?: boolean }[] };
+  const cals = (json.items ?? []).filter((c) => !c.deleted && !c.hidden && (c.selected || c.primary));
+  // shortcut: al massimo 12 calendari, i primi per ordine di Google; alzare se servono di più.
+  return cals.slice(0, MAX_CALENDARS).map((c) => ({ id: c.id, primary: !!c.primary }));
+}
+
+async function listOne(token: string, calId: string, opts: { from: DateKey; to: DateKey }): Promise<GEvent[]> {
   const items: GEvent[] = [];
   let pageToken: string | undefined;
   for (let page = 0; page < 4; page++) {
@@ -51,12 +66,34 @@ export async function listCalendarEvents(token: string, opts: { from: DateKey; t
       maxResults: "250",
       ...(pageToken ? { pageToken } : {}),
     });
-    const res = await fetch(`${API}?${q}`, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(TIMEOUT), cache: "no-store" });
+    const res = await authFetch(`${BASE}/calendars/${encodeURIComponent(calId)}/events?${q}`, token);
     if (!res.ok) throw new Error(res.status === 403 ? "Permesso Calendar non concesso." : "Google Calendar non risponde.");
     const json = (await res.json()) as { items?: GEvent[]; nextPageToken?: string };
     items.push(...(json.items ?? []));
     pageToken = json.nextPageToken;
     if (!pageToken) break;
   }
-  return mapGoogleEvents(items, opts.timeZone);
+  return items;
+}
+
+const tag = (id: string) => {
+  let h = 0;
+  for (const ch of id) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0;
+  return `${h.toString(36)}~`;
+};
+
+export async function listCalendarEvents(token: string, opts: { from: DateKey; to: DateKey; timeZone: string }): Promise<ImportedEvent[]> {
+  const out: ImportedEvent[] = [];
+  for (const c of await listCalendarIds(token)) {
+    // Il principale tiene gli id di prima (nessun duplicato); gli altri hanno un prefisso per calendario.
+    let items: GEvent[];
+    try {
+      items = await listOne(token, c.id, opts);
+    } catch (e) {
+      if (c.primary) throw e;
+      continue; // un calendario condiviso non leggibile non deve bloccare gli altri
+    }
+    out.push(...mapGoogleEvents(items, opts.timeZone, c.primary ? "" : tag(c.id)));
+  }
+  return out;
 }
